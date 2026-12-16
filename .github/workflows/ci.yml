@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The contract in schema/ is valid OpenAPI 3.1 and the generated client is what it generates.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openapi-spec-validator==0.7.2
+      - run: python3 scripts/validate.py
+      - run: scripts/generate.sh
+      - name: The generated client is current
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then git status --short | head -40; echo "::error::run scripts/generate.sh and commit the result"; exit 1; fi
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vala, Meson, libsoup 3, json-glib
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q valac meson ninja-build pkg-config libsoup-3.0-dev libjson-glib-dev
+      - run: meson setup build
+      - run: ninja -C build
+      - name: The client against a stand-in installation
+        run: |
+          python3 tests/mock_server.py 8765 &
+          sleep 1
+          meson test -C build --print-errorlogs

@@ -1,0 +1,5 @@
+README.md
+git_push.sh
+.travis.yml
+.gitlab-ci.yml
+.github/**
