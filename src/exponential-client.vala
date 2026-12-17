@@ -193,6 +193,7 @@ namespace Exponential {
     }
 
     /** Content of any class. */
+    [CCode (type_cname = "ExponentialContentObjectClass")]
     public class Content : GLib.Object {
         /** The answer as the server sent it. */
         public Json.Object raw;
