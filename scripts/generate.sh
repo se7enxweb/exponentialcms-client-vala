@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Generates src/exponential-client.vala from schema/exponential-core.openapi.json (scripts/generate.py, Python 3 only).
+# Generates src/exponential-client.vala from schema/exponential-$CONTRACT.openapi.json (scripts/generate.py, Python 3 only).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-python3 scripts/generate.py schema/exponential-core.openapi.json src/exponential-client.vala
+# CONTRACT=core|extended picks the kernel document (scripts/sync-contract.sh); default core
+CONTRACT=${CONTRACT:-core}
+case "$CONTRACT" in core|extended) ;; *) echo "FAIL CONTRACT=$CONTRACT: use core or extended" >&2; exit 1 ;; esac
+python3 scripts/generate.py schema/exponential-$CONTRACT.openapi.json src/exponential-client.vala
