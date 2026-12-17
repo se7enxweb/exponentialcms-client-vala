@@ -10,6 +10,8 @@
 - Updated: `GET /resolve` takes `urlAlias`; `path` is deprecated and still accepted.
 - Updated: `Content` is one object schema instead of an `allOf`, every cacheable GET takes `If-None-Match`, and eztags
   fields carry `<field>_tags`.
+- Updated: A class whose name plus `Class` is another schema (`Content` and `ContentClass`) gets its GObject class
+  struct named `Exponential<Name>ObjectClass`, so the C header no longer defines `ExponentialContentClass` twice.
 
 ## 0.0.1
 

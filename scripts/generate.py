@@ -107,6 +107,9 @@ for name, s in schemas.items():
     if "properties" not in s:
         continue
     out.append(f"    /** {(s.get('description') or name).splitlines()[0][:110]} */")
+    if name + "Class" in schemas:
+        # the C class struct of {name} would be Exponential{name}Class, the instance struct of the schema {name}Class
+        out.append(f'    [CCode (type_cname = "Exponential{name}ObjectClass")]')
     out.append(f"    public class {name} : GLib.Object {{")
     out.append("        /** The answer as the server sent it. */")
     out.append("        public Json.Object raw;")
