@@ -2326,9 +2326,24 @@ namespace Exponential {
             this.base_url = /\/api\/content\/v[0-9]+$/.match (url) ? url : url + "/api/content/v1";
         }
 
+        /** GET base_url + path + query: the answer as JSON, or ApiError.HTTP with the status and the problem text. */
         public async Json.Node call (string path, string query, GLib.Cancellable? cancellable = null) throws GLib.Error {
-            var msg = new Soup.Message ("GET", base_url + path + (query != "" ? "?" + query.substring (1) : ""));
+            return yield send ("GET", path, query, null, cancellable);
+        }
+
+        /**
+         * One request: method (GET, POST, PUT, PATCH, DELETE) on base_url + path + query. A body is serialized with
+         * Json.Generator and sent as application/json; null sends none. The answer is read like a GET answer.
+         */
+        public async Json.Node send (string method, string path, string query, Json.Node? body = null,
+                                     GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var msg = new Soup.Message (method, base_url + path + (query != "" ? "?" + query.substring (1) : ""));
             msg.request_headers.append ("Accept", "application/json");
+            if (body != null) {
+                var generator = new Json.Generator ();
+                generator.set_root (body);
+                msg.set_request_body_from_bytes ("application/json", new GLib.Bytes (generator.to_data (null).data));
+            }
             if (api_key != null) msg.request_headers.append ("Authorization", "Bearer " + api_key);
             if (siteaccess != null) msg.request_headers.append ("X-Siteaccess", siteaccess);
             var bytes = yield session.send_and_read_async (msg, GLib.Priority.DEFAULT, cancellable);
@@ -2393,6 +2408,30 @@ namespace Exponential {
             return Content.from_json (node.get_object ());
         }
 
+        /** Approves a waiting approval as one of its approvers; the approval workflow then publishes the version (workflow cronjob). POST /editorial/approvals/{itemId}/approve (the request body: JSON) */
+        public async EditorialInboxItem editorial_approval_approve (int64 item_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/approvals/" + item_id.to_string () + "/approve", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialInboxItem.from_json (node.get_object ());
+        }
+
+        /** Adds a comment to a collaboration item the requester takes part in, while it is open or waiting (as the approval page). POST /editorial/approvals/{itemId}/comments (the request body: JSON) */
+        public async EditorialInboxItem editorial_approval_comment (int64 item_id, Json.Node body, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/approvals/" + item_id.to_string () + "/comments", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialInboxItem.from_json (node.get_object ());
+        }
+
+        /** Rejects a waiting approval as one of its approvers. POST /editorial/approvals/{itemId}/reject (the request body: JSON) */
+        public async EditorialInboxItem editorial_approval_reject (int64 item_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/approvals/" + item_id.to_string () + "/reject", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialInboxItem.from_json (node.get_object ());
+        }
+
         /** What a client needs to know before it edits: settings, upload limit, languages. GET /editorial/capabilities */
         public async EditorialCapabilities editorial_capabilities (GLib.Cancellable? cancellable = null) throws GLib.Error {
             var query = "";
@@ -2401,12 +2440,52 @@ namespace Exponential {
             return EditorialCapabilities.from_json (node.get_object ());
         }
 
+        /** Creates content below a location (GraphQL createContent), a draft unless publish is true. POST /editorial/content (the request body: JSON) */
+        public async EditorialContentResult editorial_content_create (Json.Node body, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/content", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
+        }
+
         /** The collaboration inbox of the requester: approvals and other items, newest first. GET /editorial/inbox */
         public async EditorialInbox editorial_inbox (string? status = null, string? role = null, string? type = null, int64? limit = null, int64? offset = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
             var query = query_part ("status", status) + query_part ("role", role) + query_part ("type", type) + query_part ("limit", (limit != null ? limit.to_string () : null)) + query_part ("offset", (offset != null ? offset.to_string () : null));
             var node = yield call ("/editorial/inbox", query, cancellable);
             if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
             return EditorialInbox.from_json (node.get_object ());
+        }
+
+        /** Removes a location, to the trash by default (GraphQL deleteContent). DELETE /editorial/locations/{nodeId} (the request body: JSON) */
+        public async EditorialContentResult editorial_location_remove (int64 node_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("DELETE", "/editorial/locations/" + node_id.to_string (), query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
+        }
+
+        /** Hides a location and what is below it (GraphQL hideContent). POST /editorial/locations/{nodeId}/hide */
+        public async EditorialContentResult editorial_location_hide (int64 node_id, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/locations/" + node_id.to_string () + "/hide", query, null, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
+        }
+
+        /** Moves a location below another (GraphQL moveContent). POST /editorial/locations/{nodeId}/move (the request body: JSON) */
+        public async EditorialContentResult editorial_location_move (int64 node_id, Json.Node body, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/locations/" + node_id.to_string () + "/move", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
+        }
+
+        /** Reveals a hidden location (GraphQL revealContent). POST /editorial/locations/{nodeId}/reveal */
+        public async EditorialContentResult editorial_location_reveal (int64 node_id, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/locations/" + node_id.to_string () + "/reveal", query, null, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
         }
 
         /** The drafts of the requester, newest first (content/draft). GET /editorial/my-drafts */
@@ -2425,12 +2504,36 @@ namespace Exponential {
             return EditorialDiff.from_json (node.get_object ());
         }
 
+        /** Creates a draft of an object, from the current or a given version, in a language. POST /editorial/objects/{objectId}/drafts (the request body: JSON) */
+        public async EditorialVersion editorial_drafts_create (int64 object_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/drafts", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialVersion.from_json (node.get_object ());
+        }
+
         /** Who is editing an object: its drafts changed in the last hour, by version, language and author id. GET /editorial/objects/{objectId}/editing */
         public async EditorialEditing editorial_editing (int64 object_id, GLib.Cancellable? cancellable = null) throws GLib.Error {
             var query = "";
             var node = yield call ("/editorial/objects/" + object_id.to_string () + "/editing", query, cancellable);
             if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
             return EditorialEditing.from_json (node.get_object ());
+        }
+
+        /** Places content at one more location (GraphQL addLocation). POST /editorial/objects/{objectId}/locations (the request body: JSON) */
+        public async EditorialContentResult editorial_location_add (int64 object_id, Json.Node body, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/locations", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
+        }
+
+        /** Takes the edit lock of an object in a language, or extends one's own; 409 locked while another user holds it. POST /editorial/objects/{objectId}/lock (the request body: JSON) */
+        public async EditorialLock editorial_lock_acquire (int64 object_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/lock", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialLock.from_json (node.get_object ());
         }
 
         /** Who holds an object in a language for editing, since when and until when. GET /editorial/objects/{objectId}/lock */
@@ -2441,12 +2544,44 @@ namespace Exponential {
             return EditorialLock.from_json (node.get_object ());
         }
 
+        /** Breaks the edit lock of another user (content/unlock); the break is audited and its holder told at the next store. POST /editorial/objects/{objectId}/lock/force-release (the request body: JSON) */
+        public async EditorialLock editorial_lock_force_release (int64 object_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/lock/force-release", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialLock.from_json (node.get_object ());
+        }
+
+        /** Gives back one's own edit lock of an object in a language. POST /editorial/objects/{objectId}/lock/release (the request body: JSON) */
+        public async EditorialLock editorial_lock_release (int64 object_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/lock/release", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialLock.from_json (node.get_object ());
+        }
+
         /** When an object is to be published and taken down, and whether its class can be scheduled. GET /editorial/objects/{objectId}/schedule */
         public async EditorialSchedule editorial_schedule (int64 object_id, GLib.Cancellable? cancellable = null) throws GLib.Error {
             var query = "";
             var node = yield call ("/editorial/objects/" + object_id.to_string () + "/schedule", query, cancellable);
             if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
             return EditorialSchedule.from_json (node.get_object ());
+        }
+
+        /** Adds a translation copied from the main language, with these fields (GraphQL translateContent). POST /editorial/objects/{objectId}/translations/{language} (the request body: JSON) */
+        public async EditorialContentResult editorial_translation_add (int64 object_id, string language, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/translations/" + GLib.Uri.escape_string (language, null, false), query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
+        }
+
+        /** Removes a translation (content/removetranslation); never the main or the last language. DELETE /editorial/objects/{objectId}/translations/{language} */
+        public async EditorialContentResult editorial_translation_remove (int64 object_id, string language, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("DELETE", "/editorial/objects/" + object_id.to_string () + "/translations/" + GLib.Uri.escape_string (language, null, false), query, null, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialContentResult.from_json (node.get_object ());
         }
 
         /** The versions of an object the requester may read, newest first. GET /editorial/objects/{objectId}/versions */
@@ -2465,12 +2600,44 @@ namespace Exponential {
             return EditorialVersion.from_json (node.get_object ());
         }
 
+        /** Discards a draft the requester may remove. POST /editorial/objects/{objectId}/versions/{version}/discard */
+        public async EditorialVersion editorial_drafts_discard (int64 object_id, int64 version, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/versions/" + version.to_string () + "/discard", query, null, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialVersion.from_json (node.get_object ());
+        }
+
         /** What the edit form of a draft of the requester shows (content/edit/edit.tpl): the object, its class, the language, the fields with their datatype and stored value, and the session's form token. The form posts to content/edit. GET /editorial/objects/{objectId}/versions/{version}/form */
         public async EditorialForm editorial_drafts_form (int64 object_id, int64 version, string? language = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
             var query = query_part ("language", language);
             var node = yield call ("/editorial/objects/" + object_id.to_string () + "/versions/" + version.to_string () + "/form", query, cancellable);
             if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
             return EditorialForm.from_json (node.get_object ());
+        }
+
+        /** A short-lived token to read a version with preview(token:) (GraphQL createPreviewToken). POST /editorial/objects/{objectId}/versions/{version}/preview-token (the request body: JSON) */
+        public async EditorialPreviewToken editorial_preview_token (int64 object_id, int64 version, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/versions/" + version.to_string () + "/preview-token", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialPreviewToken.from_json (node.get_object ());
+        }
+
+        /** Publishes a draft of the requester through content/publish (its workflows, an approval or a wait-until-date event, apply). POST /editorial/objects/{objectId}/versions/{version}/publish */
+        public async EditorialScheduleResult editorial_drafts_publish (int64 object_id, int64 version, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/versions/" + version.to_string () + "/publish", query, null, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialScheduleResult.from_json (node.get_object ());
+        }
+
+        /** Writes the publish and take-down dates into a draft of the requester, and publishes it to wait for the date when asked. POST /editorial/objects/{objectId}/versions/{version}/schedule (the request body: JSON) */
+        public async EditorialScheduleResult editorial_schedule_set (int64 object_id, int64 version, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/editorial/objects/" + object_id.to_string () + "/versions/" + version.to_string () + "/schedule", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return EditorialScheduleResult.from_json (node.get_object ());
         }
 
         /** The content at a location. GET /locations/{locationId} */
@@ -2513,10 +2680,34 @@ namespace Exponential {
             return MediaImage.from_json (node.get_object ());
         }
 
+        /** Sets (or removes, with null) the focal point and the crop rectangle of an image field in a draft of the requester. POST /media/images/{contentId}/{attribute}/focal-point (the request body: JSON) */
+        public async MediaFocalPointResult media_focal_point_set (int64 content_id, string attribute, Json.Node body, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/media/images/" + content_id.to_string () + "/" + GLib.Uri.escape_string (attribute, null, false) + "/focal-point", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return MediaFocalPointResult.from_json (node.get_object ());
+        }
+
+        /** A short-lived signed address to send one file to, for a file field of a draft of the requester. POST /media/uploads (the request body: JSON) */
+        public async MediaUploadSigned media_upload_sign (Json.Node body, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/media/uploads", query, body, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return MediaUploadSigned.from_json (node.get_object ());
+        }
+
         /** An upload of the requester: received, refused with the reason, committed. GET /media/uploads/{uploadId} */
         public async MediaUpload media_upload_status (string upload_id, GLib.Cancellable? cancellable = null) throws GLib.Error {
             var query = "";
             var node = yield call ("/media/uploads/" + GLib.Uri.escape_string (upload_id, null, false), query, cancellable);
+            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
+            return MediaUpload.from_json (node.get_object ());
+        }
+
+        /** Writes a received and checked upload into its field of the draft (the draft is not published). POST /media/uploads/{uploadId}/commit (the request body: JSON) */
+        public async MediaUpload media_upload_commit (string upload_id, Json.Node? body = null, GLib.Cancellable? cancellable = null) throws GLib.Error {
+            var query = "";
+            var node = yield send ("POST", "/media/uploads/" + GLib.Uri.escape_string (upload_id, null, false) + "/commit", query, body, cancellable);
             if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE ("not an object");
             return MediaUpload.from_json (node.get_object ());
         }
