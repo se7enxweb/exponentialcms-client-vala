@@ -4,7 +4,8 @@
     python3 scripts/generate.py [schema] [out]     (default: schema/exponential-$CONTRACT.openapi.json, src/exponential-client.vala; CONTRACT=core|extended, default core)
 
 Every object schema of the contract becomes a class with public fields and from_json(); every operation an async method
-of Exponential.Client on libsoup 3 and json-glib. Fields the generator has no plain Vala type for (one of several
+of Exponential.Client on libsoup 3 and json-glib: GET, POST, PUT, PATCH and DELETE. A write operation takes its JSON request
+body as a Json.Node, sent with Json.Generator as application/json; its answer is read like a GET answer. Fields the generator has no plain Vala type for (one of several
 types, free objects, lists of lists) stay Json.Node. Never edit the output: change this script and run it again.
 """
 import json
@@ -149,9 +150,23 @@ out += ["    /**",
         "            while (url.has_suffix (\"/\")) url = url.substring (0, url.length - 1);",
         "            this.base_url = /\\/api\\/content\\/v[0-9]+$/.match (url) ? url : url + \"/api/content/v1\";",
         "        }", "",
+        "        /** GET base_url + path + query: the answer as JSON, or ApiError.HTTP with the status and the problem text. */",
         "        public async Json.Node call (string path, string query, GLib.Cancellable? cancellable = null) throws GLib.Error {",
-        "            var msg = new Soup.Message (\"GET\", base_url + path + (query != \"\" ? \"?\" + query.substring (1) : \"\"));",
+        "            return yield send (\"GET\", path, query, null, cancellable);",
+        "        }", "",
+        "        /**",
+        "         * One request: method (GET, POST, PUT, PATCH, DELETE) on base_url + path + query. A body is serialized with",
+        "         * Json.Generator and sent as application/json; null sends none. The answer is read like a GET answer.",
+        "         */",
+        "        public async Json.Node send (string method, string path, string query, Json.Node? body = null,",
+        "                                     GLib.Cancellable? cancellable = null) throws GLib.Error {",
+        "            var msg = new Soup.Message (method, base_url + path + (query != \"\" ? \"?\" + query.substring (1) : \"\"));",
         "            msg.request_headers.append (\"Accept\", \"application/json\");",
+        "            if (body != null) {",
+        "                var generator = new Json.Generator ();",
+        "                generator.set_root (body);",
+        "                msg.set_request_body_from_bytes (\"application/json\", new GLib.Bytes (generator.to_data (null).data));",
+        "            }",
         "            if (api_key != null) msg.request_headers.append (\"Authorization\", \"Bearer \" + api_key);",
         "            if (siteaccess != null) msg.request_headers.append (\"X-Siteaccess\", siteaccess);",
         "            var bytes = yield session.send_and_read_async (msg, GLib.Priority.DEFAULT, cancellable);",
@@ -176,7 +191,7 @@ def param(p):
 
 for path, ops in doc["paths"].items():
     for method, o in ops.items():
-        if method != "get":
+        if method not in ("get", "post", "put", "patch", "delete"):
             continue
         args, pathexpr, query = [], '"' + path + '"', []
         required_args, optional_args = [], []
@@ -197,17 +212,26 @@ for path, ops in doc["paths"].items():
                     required_args.append(f"string {vname}")
                     optional_args.pop()
                 query.append(f'query_part ("{p["name"]}", {conv})')
+        rb = o.get("requestBody")
+        if rb and "application/json" in rb.get("content", {}):
+            if rb.get("required"):
+                required_args.append("Json.Node body")
+            else:
+                optional_args.insert(0, "Json.Node? body = null")
         resp = o["responses"].get("200", {}).get("content", {}).get("application/json", {}).get("schema", {})
         cls = target(ref_name(resp["$ref"])) if "$ref" in resp else None
         rtype = cls if cls else "Json.Node"
         sig = ", ".join(required_args + optional_args + ["GLib.Cancellable? cancellable = null"])
         summary = (o.get("summary") or o["operationId"]).replace("*/", "* /")
-        out.append(f"        /** {summary} GET {path} */")
+        out.append(f"        /** {summary} {method.upper()} {path}{' (the request body: JSON)' if rb else ''} */")
         out.append(f"        public async {rtype} {snake(o['operationId'])} ({sig}) throws GLib.Error {{")
         qe = " + ".join(query) if query else '""'
         out.append(f"            var query = {qe};")
         pe = pathexpr.replace(' + ""', '')
-        out.append(f"            var node = yield call ({pe}, query, cancellable);")
+        if method == "get":
+            out.append(f"            var node = yield call ({pe}, query, cancellable);")
+        else:
+            out.append(f"            var node = yield send (\"{method.upper()}\", {pe}, query, {'body' if rb else 'null'}, cancellable);")
         if cls:
             out.append("            if (node.get_node_type () != Json.NodeType.OBJECT) throw new ApiError.PARSE (\"not an object\");")
             out.append(f"            return {cls}.from_json (node.get_object ());")

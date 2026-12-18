@@ -28,6 +28,19 @@ foreach (var item in page.items) print ("%s\n", item.name);
 if (client.served_schema_hash != Exponential.SCHEMA_HASH) warning ("the site serves another contract: regenerate");
 ```
 
+Write operations (POST, PUT, PATCH, DELETE) take their request body as a `Json.Node`, sent with `Json.Generator` as
+`application/json`; their answer is read like a GET answer, and a problem answer is an `ApiError.HTTP`:
+
+```vala
+var b = new Json.Builder ();
+b.begin_object ();
+b.set_member_name ("language");
+b.add_string_value ("eng-GB");
+b.end_object ();
+var held = yield client.editorial_lock_acquire (42, b.get_root ());
+var draft = yield client.editorial_drafts_create (42);   // an optional body may be left out
+```
+
 Fields the generator has no plain Vala type for (one of several types, free objects) are `Json.Node`; every object
 also keeps the answer as `raw`.
 
